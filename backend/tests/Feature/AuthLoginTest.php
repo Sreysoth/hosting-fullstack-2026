@@ -16,7 +16,7 @@ class AuthLoginTest extends TestCase
 
         $response = $this->postJson('/api/login', [
             'email' => 'sreysoth@gmail.com',
-            'password' => '123456',
+            'password' => '123456789',
         ]);
 
         $response->assertOk()
