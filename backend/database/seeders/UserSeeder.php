@@ -96,7 +96,7 @@ class UserSeeder extends Seeder
                 'name' => 'Sreysoth',
                 'role' => 'admin',
                 'email' => 'sreysoth@gmail.com',
-                'password' => '123456789',
+                'password' => '123456',
             ],
         ];
 
