@@ -1,4 +1,4 @@
-import { Route, Routes } from "react-router";
+import { Navigate, Route, Routes } from "react-router";
 
 import MainLayout from "./layouts/MainLayout.jsx";
 import CategoriesPage from "./pages/CategoriesPage.jsx";
@@ -10,7 +10,6 @@ import CreateOrderPage from "./pages/CreateOrderPage.jsx";
 import LoginPage from "./pages/LoginPage.jsx";
 import OrderLayout from "./pages/OrderLayout.jsx";
 import TablePage from "./pages/TablePage.jsx";
-import PaymentPage from "./pages/PaymentPage.jsx";
 import ReportPage from "./pages/ReportPage.jsx";
 import UserProfilePage from "./pages/UserProfilePage.jsx";
 
@@ -28,7 +27,7 @@ function App() {
         <Route path="/category" element={<CategoriesPage />} />
         <Route path="/menu" element={<MenuPage />} />
         <Route path="/table" element={<TablePage />} />
-        <Route path="/payment" element={<PaymentPage />} />
+        <Route path="/payment" element={<Navigate to="/dashboard" replace />} />
         <Route path="/report" element={<ReportPage />} />
         <Route path="/profile" element={<UserProfilePage />} />
 

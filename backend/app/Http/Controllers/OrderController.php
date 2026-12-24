@@ -5,6 +5,7 @@ namespace App\Http\Controllers;
 use Illuminate\Http\Request;
 use App\Models\Order;
 use App\Models\Payment;
+use App\Models\RestaurantTable;
 
 
 class OrderController extends Controller
@@ -85,7 +86,17 @@ class OrderController extends Controller
             'payment_status' => 'required|in:Unpaid,Paid',
         ]);
 
+        $table = RestaurantTable::find($validated['table_id']);
+        if (!$table || $table->status !== 'available') {
+            return response()->json([
+                'message' => 'Selected table is not available',
+            ], 422);
+        }
+
         $order = Order::create($validated);
+        if (!in_array($order->status, ['Completed', 'Cancelled'], true)) {
+            $table->update(['status' => 'occupied']);
+        }
         $this->syncPaymentRecord($order);
 
 
@@ -145,7 +156,12 @@ class OrderController extends Controller
             'payment_method' => 'nullable|in:Cash,ABA,ACLEDA,KHQR',
         ]);
 
+        $previousTableId = $order->table_id;
         $order->update($validated);
+        $this->syncTableStatus($order->table_id, $order->status);
+        if ((int) $previousTableId !== (int) $order->table_id) {
+            $this->releaseTableIfIdle($previousTableId);
+        }
         $this->syncPaymentRecord($order, $validated['payment_method'] ?? null);
         $order->load(['user', 'table', 'orderItems.menuItem', 'payment']);
 
@@ -197,9 +213,36 @@ class OrderController extends Controller
             ], 404);
         }
 
+        $tableId = $order->table_id;
         $order->delete();
+        $this->releaseTableIfIdle($tableId);
         return response()->json([
             'message' => 'Order deleted successfully'
         ]);
+    }
+
+    private function syncTableStatus(?int $tableId, string $orderStatus): void
+    {
+        if (!$tableId) {
+            return;
+        }
+        if (in_array($orderStatus, ['Completed', 'Cancelled'], true)) {
+            $this->releaseTableIfIdle($tableId);
+            return;
+        }
+        RestaurantTable::where('id', $tableId)->update(['status' => 'occupied']);
+    }
+
+    private function releaseTableIfIdle(?int $tableId): void
+    {
+        if (!$tableId) {
+            return;
+        }
+        $hasActiveOrder = Order::where('table_id', $tableId)
+            ->whereNotIn('status', ['Completed', 'Cancelled'])
+            ->exists();
+        if (!$hasActiveOrder) {
+            RestaurantTable::where('id', $tableId)->update(['status' => 'available']);
+        }
     }
 }

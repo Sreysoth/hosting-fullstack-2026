@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   Alert,
   Button,
@@ -24,6 +24,7 @@ import {
   EyeOutlined,
   PlusOutlined,
   SearchOutlined,
+  UploadOutlined,
 } from "@ant-design/icons";
 import {
   createCategories,
@@ -33,7 +34,7 @@ import {
   updateCategories,
 } from "../api/categoryApi.js";
 import { getEntity, getList } from "../api/client.js";
-import { createMenuItems, getMenuItems, updateMenuItems } from "../api/menuApi.js";
+import { createMenuItems, getMenuItems, updateMenuItems, uploadMenuImage } from "../api/menuApi.js";
 
 const { Title, Text } = Typography;
 const money = (value) => `$${Number(value || 0).toFixed(2)}`;
@@ -42,19 +43,15 @@ const apiOrigin = import.meta.env.VITE_API_URL?.replace(/\/api\/?$/, "") || "htt
 function resolveImageUrl(image) {
   const trimmed = typeof image === "string" ? image.trim() : "";
   if (!trimmed) return null;
-  if (/^https?:\/\//i.test(trimmed)) return trimmed;
+  if (/^(https?:\/\/|data:image\/|blob:)/i.test(trimmed)) return trimmed;
   return `${apiOrigin}/storage/${trimmed.replace(/^\//, "")}`;
 }
 
-function buildMenuUpdatePayload(item, overrides = {}) {
-  return {
-    category_id: overrides.category_id ?? item.category_id,
-    name: overrides.name ?? item.name,
-    description: overrides.description !== undefined ? overrides.description : (item.description ?? null),
-    price: overrides.price ?? Number(item.price || 0),
-    image: overrides.image !== undefined ? overrides.image : (item.image ?? null),
-    status: overrides.status ?? item.status ?? "available",
-  };
+function getItemCategoryIds(item) {
+  if (Array.isArray(item.categories) && item.categories.length > 0) {
+    return item.categories.map((cat) => Number(cat.id));
+  }
+  return item.category_id ? [Number(item.category_id)] : [];
 }
 
 function FoodThumb({ src, alt }) {
@@ -96,7 +93,11 @@ export default function CategoriesPage() {
   const [foodModalOpen, setFoodModalOpen] = useState(false);
   const [editingFood, setEditingFood] = useState(null);
   const [savingFood, setSavingFood] = useState(false);
+  const [uploadingFoodImage, setUploadingFoodImage] = useState(false);
+  const foodFileInputRef = useRef(null);
   const [foodForm] = Form.useForm();
+  const watchedFoodImage = Form.useWatch("image", foodForm);
+  const foodPreviewUrl = resolveImageUrl(watchedFoodImage);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -130,10 +131,11 @@ export default function CategoriesPage() {
   const foodsByCategoryId = useMemo(() => {
     const map = new Map();
     menuItems.forEach((item) => {
-      const catId = Number(item.category_id ?? item.category?.id);
-      if (!catId) return;
-      if (!map.has(catId)) map.set(catId, []);
-      map.get(catId).push(item);
+      const catIds = getItemCategoryIds(item);
+      catIds.forEach((catId) => {
+        if (!map.has(catId)) map.set(catId, []);
+        map.get(catId).push(item);
+      });
     });
     return map;
   }, [menuItems]);
@@ -153,12 +155,12 @@ export default function CategoriesPage() {
 
   const assignableFoodsForView = useMemo(() => {
     if (!viewingCategory) return [];
-    return menuItems.filter((item) => Number(item.category_id) !== Number(viewingCategory.id));
+    return menuItems.filter((item) => !getItemCategoryIds(item).includes(Number(viewingCategory.id)));
   }, [menuItems, viewingCategory]);
 
   const assignableFoodsForModal = useMemo(() => {
     return menuItems.filter(
-      (item) => !editingCategory || Number(item.category_id) !== Number(editingCategory.id)
+      (item) => !editingCategory || !getItemCategoryIds(item).includes(Number(editingCategory.id))
     );
   }, [menuItems, editingCategory]);
 
@@ -192,11 +194,10 @@ export default function CategoriesPage() {
     setCategoryModalOpen(true);
   };
 
-  const assignFoodsToCategory = async (categoryId, foodIds) => {
-    const selectedItems = menuItems.filter((item) => foodIds.includes(item.id));
-    for (const item of selectedItems) {
-      await updateMenuItems(item.id, buildMenuUpdatePayload(item, { category_id: categoryId }));
-    }
+  const assignFoodsToCategory = async (categoryId, foodIds, categoryName) => {
+    const targetName = categoryName || categoryNameById.get(Number(categoryId));
+    if (!targetName || !foodIds.length) return;
+    await updateCategories(categoryId, targetName, foodIds);
   };
 
   const handleSaveCategory = async (values) => {
@@ -207,14 +208,10 @@ export default function CategoriesPage() {
       let targetId = editingCategory?.id;
 
       if (editingCategory) {
-        await updateCategories(editingCategory.id, trimmedName);
+        await updateCategories(editingCategory.id, trimmedName, extraMenuIds);
       } else {
-        const created = getEntity(await createCategories(trimmedName), "category");
+        const created = getEntity(await createCategories(trimmedName, extraMenuIds), "category");
         targetId = created?.id;
-      }
-
-      if (targetId && extraMenuIds.length > 0) {
-        await assignFoodsToCategory(targetId, extraMenuIds);
       }
 
       message.success(
@@ -275,7 +272,7 @@ export default function CategoriesPage() {
     setEditingFood(null);
     foodForm.resetFields();
     foodForm.setFieldsValue({
-      category_id: viewingCategory.id,
+      category_ids: [viewingCategory.id],
       status: "available",
     });
     setFoodModalOpen(true);
@@ -286,7 +283,7 @@ export default function CategoriesPage() {
     foodForm.resetFields();
     foodForm.setFieldsValue({
       name: item.name,
-      category_id: item.category_id ?? viewingCategory?.id,
+      category_ids: getItemCategoryIds(item).length > 0 ? getItemCategoryIds(item) : (viewingCategory ? [viewingCategory.id] : []),
       price: Number(item.price || 0),
       status: item.status || "available",
       image: item.image || "",
@@ -295,11 +292,32 @@ export default function CategoriesPage() {
     setFoodModalOpen(true);
   };
 
+  const handleFoodImageChange = async (event) => {
+    const file = event.target.files?.[0];
+    event.target.value = "";
+    if (!file) return;
+    setUploadingFoodImage(true);
+    try {
+      const result = await uploadMenuImage(file);
+      const uploadedPath = result?.path || result?.url;
+      if (!uploadedPath) {
+        throw new Error("Image upload did not return a path");
+      }
+      foodForm.setFieldValue("image", uploadedPath);
+      message.success("Picture uploaded");
+    } catch (err) {
+      message.error(err.message || "Failed to upload picture");
+    } finally {
+      setUploadingFoodImage(false);
+    }
+  };
+
   const handleSaveFood = async (values) => {
     setSavingFood(true);
     try {
       const payload = {
         ...values,
+        category_id: values.category_ids?.[0],
         image: values.image?.trim() || null,
         description: values.description?.trim() || null,
       };
@@ -654,11 +672,16 @@ export default function CategoriesPage() {
             <Input />
           </Form.Item>
           <Form.Item
-            name="category_id"
-            label="Category"
-            rules={[{ required: true, message: "Select a category" }]}
+            name="category_ids"
+            label="Categories (can select multiple)"
+            rules={[{ required: true, message: "Select at least one category" }]}
           >
-            <Select options={categories.map((cat) => ({ value: cat.id, label: cat.name }))} />
+            <Select
+              mode="multiple"
+              allowClear
+              placeholder="Select one or more categories"
+              options={categories.map((cat) => ({ value: cat.id, label: cat.name }))}
+            />
           </Form.Item>
           <Form.Item
             name="price"
@@ -675,8 +698,40 @@ export default function CategoriesPage() {
               ]}
             />
           </Form.Item>
-          <Form.Item name="image" label="Picture Link (URL)">
-            <Input placeholder="https://example.com/food.jpg" allowClear />
+          <Form.Item name="image" hidden>
+            <Input />
+          </Form.Item>
+          <Form.Item label="Picture from PC">
+            <div className="space-y-3">
+              <div className="flex items-center gap-2">
+                <input
+                  ref={foodFileInputRef}
+                  type="file"
+                  accept="image/*"
+                  onChange={handleFoodImageChange}
+                  style={{ display: "none" }}
+                />
+                <Button
+                  icon={<UploadOutlined />}
+                  loading={uploadingFoodImage}
+                  onClick={() => foodFileInputRef.current?.click()}
+                >
+                  {uploadingFoodImage ? "Uploading..." : "Choose Picture from PC"}
+                </Button>
+                {watchedFoodImage && (
+                  <Button size="small" danger onClick={() => foodForm.setFieldValue("image", null)}>
+                    Remove
+                  </Button>
+                )}
+              </div>
+              {foodPreviewUrl && (
+                <img
+                  src={foodPreviewUrl}
+                  alt="Food preview"
+                  className="h-28 w-full object-cover rounded-md border border-gray-200"
+                />
+              )}
+            </div>
           </Form.Item>
           <Form.Item name="description" label="Description">
             <Input.TextArea rows={3} />

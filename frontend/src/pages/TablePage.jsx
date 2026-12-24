@@ -218,7 +218,11 @@ export default function TablePage() {
                   Close
                 </Button>,
                 <Link key="create" to="/orders-group/order/create">
-                  <Button type="primary" icon={<PlusOutlined />}>
+                  <Button
+                    type="primary"
+                    icon={<PlusOutlined />}
+                    disabled={selectedTable.status !== "available"}
+                  >
                     Create Order
                   </Button>
                 </Link>,

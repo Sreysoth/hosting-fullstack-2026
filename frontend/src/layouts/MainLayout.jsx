@@ -1,5 +1,5 @@
 import { useEffect, useState } from "react";
-import { Outlet, useLocation, Link } from "react-router";
+import { Outlet, useLocation, Link, Navigate } from "react-router";
 import { Layout, Typography, Breadcrumb, Avatar, Tag } from "antd";
 import { UserOutlined } from "@ant-design/icons";
 import Navigation from "../components/Navigation.jsx";
@@ -21,6 +21,7 @@ function MainLayout() {
   const [collapsed, setCollapsed] = useState(false);
   const [authUser, setAuthUser] = useState(readAuthUser);
   const location = useLocation();
+  const hasToken = Boolean(localStorage.getItem("auth_token"));
 
   useEffect(() => {
     const handleUserUpdated = () => setAuthUser(readAuthUser());
@@ -32,16 +33,19 @@ function MainLayout() {
     };
   }, []);
 
+  if (!hasToken) {
+    return <Navigate to="/" replace />;
+  }
+
   const breadcrumbMap = {
     "/": ["Dashboard"],
     "/dashboard": ["Dashboard"],
     "/orders-group": ["Orders"],
-    "/orders-group/order": ["Orders", "All Orders"],
+    "/orders-group/order": ["Orders"],
     "/orders-group/order/create": ["Orders", "Create Order"],
     "/table": ["Tables"],
     "/menu": ["Menu"],
     "/category": ["Categories"],
-    "/payment": ["Payments"],
     "/report": ["Reports"],
     "/profile": ["User Profile"],
   };
@@ -59,19 +63,21 @@ function MainLayout() {
     })),
   ];
 
+  const isMenuPage = location.pathname === "/menu";
+
   return (
-    <Layout style={{ minHeight: "100vh" }}>
+    <Layout style={{ height: "100vh", overflow: "hidden" }}>
       <Sider
         collapsible
         collapsed={collapsed}
         onCollapse={setCollapsed}
         width={220}
-        style={{ background: "#001529" }}
+        style={{ background: "#001529", height: "100vh", overflowY: "auto" }}
       >
         <Navigation isCollapsed={collapsed} />
       </Sider>
 
-      <Layout>
+      <Layout style={{ height: "100vh", overflow: "hidden", display: "flex", flexDirection: "column" }}>
         <Header
           style={{
             padding: "0 24px",
@@ -82,6 +88,7 @@ function MainLayout() {
             borderBottom: "1px solid #e8e8e8",
             height: 56,
             lineHeight: "56px",
+            flexShrink: 0,
           }}
         >
           <div
@@ -123,15 +130,29 @@ function MainLayout() {
           </div>
         </Header>
 
-        <Content style={{ padding: "24px", background: "#f5f5f5" }}>
-          <Breadcrumb items={breadcrumbItems} style={{ marginBottom: 16 }} />
+        <Content
+          style={{
+            padding: "24px",
+            background: "#f5f5f5",
+            flex: 1,
+            overflowY: isMenuPage ? "hidden" : "auto",
+            display: isMenuPage ? "flex" : undefined,
+            flexDirection: isMenuPage ? "column" : undefined,
+            minHeight: 0,
+          }}
+        >
+          <Breadcrumb items={breadcrumbItems} style={{ marginBottom: 16, flexShrink: 0 }} />
           <div
             className="content-surface"
             style={{
               padding: 28,
               background: "#ffffff",
               borderRadius: 10,
-              minHeight: "calc(100vh - 180px)",
+              minHeight: isMenuPage ? 0 : "calc(100vh - 180px)",
+              flex: isMenuPage ? 1 : undefined,
+              display: isMenuPage ? "flex" : undefined,
+              flexDirection: isMenuPage ? "column" : undefined,
+              overflow: isMenuPage ? "hidden" : undefined,
               boxShadow: "0 1px 3px rgba(0,0,0,0.05)",
             }}
           >

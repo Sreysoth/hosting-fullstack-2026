@@ -3,11 +3,10 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\BelongTo;
 
 class MenuItem extends Model
 {
-    protected $fillable =[
+    protected $fillable = [
         'id',
         'category_id',
         'name',
@@ -16,10 +15,19 @@ class MenuItem extends Model
         'image',
         'status',
     ];
-    public function category(){
+
+    public function category()
+    {
         return $this->belongsTo(Category::class);
     }
-    public function orderItems(){
+
+    public function categories()
+    {
+        return $this->belongsToMany(Category::class, 'category_menu_item')->withTimestamps();
+    }
+
+    public function orderItems()
+    {
         return $this->hasMany(OrderItem::class);
     }
 }

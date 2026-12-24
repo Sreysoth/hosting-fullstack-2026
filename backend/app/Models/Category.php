@@ -3,7 +3,6 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
-use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Category extends Model
 {
@@ -13,6 +12,6 @@ class Category extends Model
 
     public function menuItems()
     {
-        return $this->hasMany(MenuItem::class);
+        return $this->belongsToMany(MenuItem::class, 'category_menu_item')->withTimestamps();
     }
 }

@@ -39,8 +39,7 @@ class CategoryController extends Controller
             ]);
 
             if (!empty($validate['menu_item_ids'])) {
-                MenuItem::whereIn('id', $validate['menu_item_ids'])
-                    ->update(['category_id' => $category->id]);
+                $category->menuItems()->syncWithoutDetaching($validate['menu_item_ids']);
             }
 
             return response()->json(
@@ -92,8 +91,7 @@ class CategoryController extends Controller
             ]);
 
             if (!empty($validate['menu_item_ids'])) {
-                MenuItem::whereIn('id', $validate['menu_item_ids'])
-                    ->update(['category_id' => $category->id]);
+                $category->menuItems()->syncWithoutDetaching($validate['menu_item_ids']);
             }
 
             return response()->json(

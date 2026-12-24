@@ -1,8 +1,9 @@
 import { useCallback, useEffect, useMemo, useState } from "react";
 import { Button, Input, Popconfirm, Select, Space, Table, Tag, message } from "antd";
-import { PlusCircleOutlined } from "@ant-design/icons";
+import { PlusCircleOutlined, PrinterOutlined } from "@ant-design/icons";
 import { useNavigate } from "react-router";
 import { deleteOrder, getOrders } from "../api/orderApi.js";
+import ReceiptPreviewModal from "../components/ReceiptPreviewModal.jsx";
 
 const ORDER_STATUSES = ["Pending", "Preparing", "Ready", "Completed", "Cancelled"];
 
@@ -13,6 +14,7 @@ export default function OrderPage() {
   const [searchText, setSearchText] = useState("");
   const [appliedSearch, setAppliedSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [receiptOrder, setReceiptOrder] = useState(null);
 
   const loadOrders = useCallback(async () => {
     setLoading(true);
@@ -38,7 +40,6 @@ export default function OrderPage() {
       if (!query) return true;
 
       const orderId = String(order.id || "");
-      const staff = String(order.user?.name || "").toLowerCase();
       const tableNum = order.table?.table_number ? `table ${order.table.table_number}` : "";
       const status = String(order.status || "").toLowerCase();
       const paymentStatus = String(order.payment_status || "").toLowerCase();
@@ -46,7 +47,6 @@ export default function OrderPage() {
       return (
         orderId.includes(query.replace(/^#/, "")) ||
         `#${orderId}`.includes(query) ||
-        staff.includes(query) ||
         tableNum.includes(query) ||
         status.includes(query) ||
         paymentStatus.includes(query)
@@ -70,7 +70,6 @@ export default function OrderPage() {
       dataIndex: "id",
       render: (id) => <a onClick={() => navigate(`/orders-group/order/${id}`)}>#{id}</a>,
     },
-    { title: "Staff", dataIndex: ["user", "name"], render: (name) => name || "—" },
     {
       title: "Table",
       dataIndex: ["table", "table_number"],
@@ -109,6 +108,13 @@ export default function OrderPage() {
           <Button type="link" onClick={() => navigate(`/orders-group/order/${record.id}`)}>
             View
           </Button>
+          <Button
+            type="link"
+            icon={<PrinterOutlined />}
+            onClick={() => setReceiptOrder(record)}
+          >
+            Receipt
+          </Button>
           <Popconfirm title="Delete this order?" onConfirm={() => remove(record.id)}>
             <Button type="link" danger>
               Delete
@@ -136,7 +142,7 @@ export default function OrderPage() {
           <Input.Search
             allowClear
             enterButton="Search"
-            placeholder="Search order #, staff, table, status"
+            placeholder="Search order #, table, status"
             value={searchText}
             onChange={(e) => {
               const value = e.target.value;
@@ -173,6 +179,11 @@ export default function OrderPage() {
         columns={columns}
         dataSource={filteredOrders}
         pagination={{ pageSize: 10 }}
+      />
+      <ReceiptPreviewModal
+        open={!!receiptOrder}
+        order={receiptOrder}
+        onClose={() => setReceiptOrder(null)}
       />
     </div>
   );

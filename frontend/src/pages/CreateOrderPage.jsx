@@ -5,7 +5,7 @@ import { getList } from "../api/client.js";
 import { getCategories } from "../api/categoryApi.js";
 import { getMenuItems } from "../api/menuApi.js";
 import { getTables } from "../api/tableApi.js";
-import { getUsers } from "../api/userApi.js";
+import { getMe } from "../api/userApi.js";
 import { createOrder, createOrderItem } from "../api/orderApi.js";
 
 const { Title } = Typography;
@@ -13,18 +13,35 @@ export default function CreateOrderPage() {
   const navigate = useNavigate();
   const [form] = Form.useForm();
   const [tables, setTables] = useState([]);
-  const [users, setUsers] = useState([]);
+  const [currentUserId, setCurrentUserId] = useState(() => {
+    try {
+      return JSON.parse(localStorage.getItem("auth_user") || "null")?.id ?? null;
+    } catch {
+      return null;
+    }
+  });
   const [menu, setMenu] = useState([]);
   const [categories, setCategories] = useState([]);
   const [lines, setLines] = useState([]);
   const [loading, setLoading] = useState(false);
   useEffect(() => {
-    Promise.all([getTables({ limit: 100 }), getMenuItems({ sortBy: "id", sortDir: "asc" }), getCategories(), getUsers({ limit: 100 })])
-      .then(([tableResult, menuResult, categoryResult, userResult]) => {
+    Promise.all([getTables({ limit: 100 }), getMenuItems({ sortBy: "id", sortDir: "asc" }), getCategories()])
+      .then(([tableResult, menuResult, categoryResult]) => {
         setTables(getList(tableResult)); setMenu(getList(menuResult)); setCategories(getList(categoryResult));
-        setUsers(getList(userResult));
       }).catch((error) => message.error(error.message || "Unable to load order options"));
-  }, []);
+
+    if (!currentUserId && localStorage.getItem("auth_token")) {
+      getMe()
+        .then((res) => {
+          const user = res?.user ?? res?.data ?? res;
+          if (user?.id) {
+            setCurrentUserId(user.id);
+            localStorage.setItem("auth_user", JSON.stringify(user));
+          }
+        })
+        .catch(() => {});
+    }
+  }, [currentUserId]);
   const categoryNames = useMemo(() => Object.fromEntries(categories.map((category) => [category.id, category.name])), [categories]);
   const addItem = (values) => {
     const item = menu.find((entry) => entry.id === values.menu_item_id);
@@ -38,9 +55,10 @@ export default function CreateOrderPage() {
   const subtotal = lines.reduce((sum, item) => sum + item.price * item.quantity, 0);
   const submit = async (values) => {
     if (!lines.length) { message.error("Add at least one menu item"); return; }
+    if (!currentUserId) { message.error("Please log in first"); return; }
     setLoading(true);
     try {
-      const result = await createOrder({ user_id: values.user_id, table_id: values.table_id, subtotal, total_discount: 0, total_amount: subtotal, status: "Pending", payment_status: "Unpaid" });
+      const result = await createOrder({ user_id: currentUserId, table_id: values.table_id, subtotal, total_discount: 0, total_amount: subtotal, status: "Pending", payment_status: "Unpaid" });
       const order = result.order ?? result.data?.order ?? result;
       for (const line of lines) {
         await createOrderItem({ order_id: order.id, menu_item_id: line.menu_item_id, quantity: line.quantity, price: line.price, discount: 0, subtotal: line.price * line.quantity });
@@ -61,8 +79,24 @@ export default function CreateOrderPage() {
     <Title level={2}>Create Order</Title>
     <Form form={form} layout="vertical" onFinish={submit} initialValues={{ quantity: 1 }}>
       <Space align="start" size="large" wrap>
-        <Form.Item name="user_id" label="Staff" rules={[{ required: true }]}><Select style={{ width: 220 }} options={users.map((user) => ({ value: user.id, label: `${user.name} (${user.role})` }))} /></Form.Item>
-        <Form.Item name="table_id" label="Table" rules={[{ required: true }]}><Select style={{ width: 220 }} options={tables.map((table) => ({ value: table.id, label: `Table ${table.table_number} (${table.status})` }))} /></Form.Item>
+        <Form.Item name="table_id" label="Table" rules={[{ required: true }]}>
+          <Select
+            style={{ width: 260 }}
+            placeholder="Select an available table"
+            options={tables.map((table) => {
+              const isAvailable = table.status === "available";
+              return {
+                value: table.id,
+                disabled: !isAvailable,
+                label: (
+                  <span style={{ color: isAvailable ? undefined : "#dc2626", fontWeight: isAvailable ? 500 : 600 }}>
+                    Table {table.table_number} ({table.status})
+                  </span>
+                ),
+              };
+            })}
+          />
+        </Form.Item>
       </Space>
       <Space align="start" wrap>
         <Form.Item name="menu_item_id" label="Menu item"><Select showSearch optionFilterProp="label" style={{ width: 280 }} options={menu.map((item) => ({ value: item.id, label: `${item.name} — $${Number(item.price).toFixed(2)}` }))} /></Form.Item>

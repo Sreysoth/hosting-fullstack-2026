@@ -31,7 +31,7 @@ class MenuItemController extends Controller
 
 
         // Combine search and relationship loading into a single query chain
-        $menuItems = MenuItem::with('Category')
+        $menuItems = MenuItem::with(['category', 'categories'])
             ->when($search, function($query, $search) {
                 return $query->where('name', 'LIKE', "%{$search}%");
             })
@@ -60,9 +60,13 @@ class MenuItemController extends Controller
     public function store(Request $request)
     {
         $validated = $this->validateMenuItem($request);
+        $categoryIds = $this->extractCategoryIds($validated);
+        $data = collect($validated)->except('category_ids')->all();
+        $data['category_id'] = $categoryIds[0];
 
-        // Fixed: Use ::create instead of calling the class directly
-        $menuItem = MenuItem::create($validated);
+        $menuItem = MenuItem::create($data);
+        $menuItem->categories()->sync($categoryIds);
+        $menuItem->load(['category', 'categories']);
 
         return response()->json([
             'message' => 'MenuItem stored successfully',
@@ -75,7 +79,7 @@ class MenuItemController extends Controller
      */
     public function show(string $id)
     {
-        $menuItem = MenuItem::with('OrderItems')->findOrFail($id);
+        $menuItem = MenuItem::with(['OrderItems', 'category', 'categories'])->findOrFail($id);
         return response()->json($menuItem);
     }
 
@@ -93,11 +97,15 @@ class MenuItemController extends Controller
     public function update(Request $request, string $id)
     {
         $validated = $this->validateMenuItem($request);
+        $categoryIds = $this->extractCategoryIds($validated);
+        $data = collect($validated)->except('category_ids')->all();
+        $data['category_id'] = $categoryIds[0];
 
         try {
-            // Fixed: Find the item first, then update it
             $menuItem = MenuItem::findOrFail($id);
-            $menuItem->update($validated);
+            $menuItem->update($data);
+            $menuItem->categories()->sync($categoryIds);
+            $menuItem->load(['category', 'categories']);
 
             return response()->json([
                 'message' => 'MenuItem updated successfully',
@@ -115,13 +123,24 @@ class MenuItemController extends Controller
     private function validateMenuItem(Request $request): array
     {
         return $request->validate([
-            'category_id' => 'required|exists:categories,id',
+            'category_id' => 'required_without:category_ids|nullable|exists:categories,id',
+            'category_ids' => 'required_without:category_id|array|min:1',
+            'category_ids.*' => 'integer|exists:categories,id',
             'name' => 'required|string|max:255',
             'description' => 'nullable|string|max:500',
             'price' => 'required|numeric|min:0',
-            'image' => 'nullable|string|max:2048',
+            'image' => 'nullable|string',
             'status' => 'required|in:available,unavailable',
         ]);
+    }
+
+    private function extractCategoryIds(array $validated): array
+    {
+        $ids = $validated['category_ids'] ?? [];
+        if (empty($ids) && !empty($validated['category_id'])) {
+            $ids = [$validated['category_id']];
+        }
+        return array_values(array_unique(array_map('intval', $ids)));
     }
 
     /**

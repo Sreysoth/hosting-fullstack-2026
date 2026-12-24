@@ -1,12 +1,14 @@
-import { useEffect, useMemo, useState } from "react";
+import { useEffect, useMemo, useRef, useState } from "react";
 import { Link } from "react-router";
 import dayjs from "dayjs";
 import {
   Alert,
+  Button,
   Card,
   Col,
   DatePicker,
   Input,
+  Modal,
   Row,
   Select,
   Space,
@@ -16,10 +18,14 @@ import {
   Typography,
   message,
 } from "antd";
-import { SearchOutlined } from "@ant-design/icons";
+import { DownloadOutlined, FilePdfOutlined, PrinterOutlined, SearchOutlined } from "@ant-design/icons";
+import jsPDF from "jspdf";
+import autoTable from "jspdf-autotable";
 import { getPayments } from "../api/paymentApi.js";
 import { getOrders } from "../api/orderApi.js";
 import { getList } from "../api/client.js";
+import { RESTAURANT_NAME } from "../components/BrandLogo.jsx";
+import ReceiptPreviewModal from "../components/ReceiptPreviewModal.jsx";
 
 const { Title, Text } = Typography;
 const { RangePicker } = DatePicker;
@@ -32,19 +38,26 @@ const ORDER_STATUS_COLORS = {
   Cancelled: "red",
 };
 
-function toLocalDateKey(value) {
+const PERIOD_FORMATS = {
+  year: "YYYY",
+  month: "YYYY-MM",
+  day: "YYYY-MM-DD",
+};
+
+function toPeriodKey(value, mode = "day") {
   if (!value) return "";
   const parsed = dayjs(value);
-  return parsed.isValid() ? parsed.format("YYYY-MM-DD") : "";
+  return parsed.isValid() ? parsed.format(PERIOD_FORMATS[mode] || "YYYY-MM-DD") : "";
 }
 
-function matchesDateRange(dateValue, range) {
-  if (!range || (!range[0] && !range[1])) return true;
-  const key = toLocalDateKey(dateValue);
+function matchesDateRange(dateValue, range, mode = "day") {
+  if (mode === "all" || !range || (!range[0] && !range[1])) return true;
+  const fmt = PERIOD_FORMATS[mode] || "YYYY-MM-DD";
+  const key = toPeriodKey(dateValue, mode);
   if (!key) return false;
 
-  const start = range[0] ? range[0].format("YYYY-MM-DD") : "";
-  const end = range[1] ? range[1].format("YYYY-MM-DD") : start;
+  const start = range[0] ? range[0].format(fmt) : "";
+  const end = range[1] ? range[1].format(fmt) : start;
 
   if (start && key < start) return false;
   if (end && key > end) return false;
@@ -56,14 +69,18 @@ export default function ReportPage() {
   const [payments, setPayments] = useState([]);
   const [search, setSearch] = useState("");
   const [statusFilter, setStatusFilter] = useState("all");
+  const [periodMode, setPeriodMode] = useState("all");
   const [dateRange, setDateRange] = useState(null);
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState("");
+  const [receiptOrder, setReceiptOrder] = useState(null);
+  const [pdfPreview, setPdfPreview] = useState(null);
+  const pdfIframeRef = useRef(null);
 
   useEffect(() => {
     Promise.all([
-      getOrders({ limit: 100, sortBy: "id", sortDir: "desc" }),
-      getPayments({ limit: 100, sortBy: "id", sortDir: "desc" }),
+      getOrders({ limit: 10000, sortBy: "id", sortDir: "desc" }),
+      getPayments({ limit: 10000, sortBy: "id", sortDir: "desc" }),
     ])
       .then(([orderResult, paymentResult]) => {
         setOrders(getList(orderResult));
@@ -77,7 +94,7 @@ export default function ReportPage() {
       .finally(() => setLoading(false));
   }, []);
 
-  const hasDateFilter = Boolean(dateRange && (dateRange[0] || dateRange[1]));
+  const hasDateFilter = periodMode !== "all" && Boolean(dateRange && (dateRange[0] || dateRange[1]));
   const todayKey = dayjs().format("YYYY-MM-DD");
 
   const filteredPayments = useMemo(() => {
@@ -85,11 +102,11 @@ export default function ReportPage() {
       if (payment.payment_status !== "Completed") return false;
       const dateSource = payment.paid_at || payment.created_at;
       if (hasDateFilter) {
-        return matchesDateRange(dateSource, dateRange);
+        return matchesDateRange(dateSource, dateRange, periodMode);
       }
-      return toLocalDateKey(dateSource) === todayKey;
+      return toPeriodKey(dateSource, "day") === todayKey;
     });
-  }, [payments, hasDateFilter, dateRange, todayKey]);
+  }, [payments, hasDateFilter, dateRange, periodMode, todayKey]);
 
   const selectedPeriodPaymentsTotal = filteredPayments.reduce(
     (total, payment) => total + Number(payment.amount || 0),
@@ -119,8 +136,8 @@ export default function ReportPage() {
 
   const dateFilteredOrders = useMemo(() => {
     if (!hasDateFilter) return orders;
-    return orders.filter((order) => matchesDateRange(order.created_at, dateRange));
-  }, [orders, hasDateFilter, dateRange]);
+    return orders.filter((order) => matchesDateRange(order.created_at, dateRange, periodMode));
+  }, [orders, hasDateFilter, dateRange, periodMode]);
 
   const filteredOrders = useMemo(() => {
     const query = search.trim().toLowerCase();
@@ -130,7 +147,7 @@ export default function ReportPage() {
       if (!query) return true;
 
       const orderId = String(order.id || "");
-      const dateKey = toLocalDateKey(order.created_at);
+      const dateKey = toPeriodKey(order.created_at, "day");
       const localeDate = order.created_at
         ? new Date(order.created_at).toLocaleDateString().toLowerCase()
         : "";
@@ -150,16 +167,81 @@ export default function ReportPage() {
 
   const dateOrdersCount = useMemo(() => {
     if (hasDateFilter) return dateFilteredOrders.length;
-    return orders.filter((order) => toLocalDateKey(order.created_at) === todayKey).length;
+    return orders.filter((order) => toPeriodKey(order.created_at, "day") === todayKey).length;
   }, [orders, dateFilteredOrders, hasDateFilter, todayKey]);
 
   const selectedLabel = useMemo(() => {
-    if (!hasDateFilter) return "";
-    const start = dateRange[0]?.format("YYYY-MM-DD");
-    const end = dateRange[1]?.format("YYYY-MM-DD");
+    if (!hasDateFilter) return periodMode === "all" ? "All Orders" : "";
+    const fmt = PERIOD_FORMATS[periodMode] || "YYYY-MM-DD";
+    const start = dateRange[0]?.format(fmt);
+    const end = dateRange[1]?.format(fmt);
     if (start && end && start !== end) return `${start} to ${end}`;
     return start || end || "";
-  }, [hasDateFilter, dateRange]);
+  }, [hasDateFilter, dateRange, periodMode]);
+
+  const buildReportPdf = () => {
+    const doc = new jsPDF();
+    const periodTitle = selectedLabel || "All Orders";
+    const totalSales = filteredOrders.reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+    const paidSales = filteredOrders
+      .filter((o) => o.payment_status === "Paid")
+      .reduce((sum, o) => sum + Number(o.total_amount || 0), 0);
+
+    doc.setFontSize(16);
+    doc.text(`${RESTAURANT_NAME} — Orders Report`, 14, 18);
+    doc.setFontSize(10);
+    doc.text(`Period: ${periodTitle}`, 14, 25);
+    doc.text(`Generated: ${new Date().toLocaleString()}`, 14, 31);
+    doc.text(
+      `Total Orders: ${filteredOrders.length}   |   Total Amount: $${totalSales.toFixed(2)}   |   Paid: $${paidSales.toFixed(2)}`,
+      14,
+      37
+    );
+
+    autoTable(doc, {
+      startY: 43,
+      head: [["Order #", "Date", "Table", "Subtotal", "Discount", "Total", "Payment", "Status"]],
+      body: filteredOrders.map((order) => [
+        `#${order.id}`,
+        order.created_at ? new Date(order.created_at).toLocaleDateString() : "—",
+        order.table?.table_number ? `Table ${order.table.table_number}` : "—",
+        `$${Number(order.subtotal || 0).toFixed(2)}`,
+        `$${Number(order.total_discount || 0).toFixed(2)}`,
+        `$${Number(order.total_amount || 0).toFixed(2)}`,
+        order.payment_status || "—",
+        order.status || "—",
+      ]),
+      styles: { fontSize: 9 },
+      headStyles: { fillColor: [230, 126, 34] },
+    });
+
+    const slug = periodTitle.toLowerCase().replace(/[^a-z0-9]+/g, "-").replace(/^-|-$/g, "");
+    return { doc, filename: `orders-report-${slug || "all"}.pdf` };
+  };
+
+  const openReportPdfPreview = () => {
+    const { doc, filename } = buildReportPdf();
+    const blob = doc.output("blob");
+    const url = URL.createObjectURL(blob);
+    setPdfPreview({ url, doc, filename });
+  };
+
+  const closeReportPdfPreview = () => {
+    if (pdfPreview?.url) {
+      URL.revokeObjectURL(pdfPreview.url);
+    }
+    setPdfPreview(null);
+  };
+
+  const handlePrintPdf = () => {
+    const iframeWin = pdfIframeRef.current?.contentWindow;
+    if (iframeWin) {
+      iframeWin.focus();
+      iframeWin.print();
+    } else if (pdfPreview?.url) {
+      window.open(pdfPreview.url, "_blank");
+    }
+  };
 
   const columns = [
     {
@@ -171,6 +253,11 @@ export default function ReportPage() {
       title: "Date",
       dataIndex: "created_at",
       render: (date) => (date ? new Date(date).toLocaleDateString() : "—"),
+    },
+    {
+      title: "Table",
+      dataIndex: ["table", "table_number"],
+      render: (num) => (num ? `Table ${num}` : "—"),
     },
     {
       title: "Subtotal",
@@ -197,6 +284,18 @@ export default function ReportPage() {
       dataIndex: "status",
       render: (value) => <Tag color={ORDER_STATUS_COLORS[value] || "default"}>{value}</Tag>,
     },
+    {
+      title: "Receipt",
+      render: (_, record) => (
+        <Button
+          size="small"
+          icon={<PrinterOutlined />}
+          onClick={() => setReceiptOrder(record)}
+        >
+          Print
+        </Button>
+      ),
+    },
   ];
 
   return (
@@ -219,22 +318,43 @@ export default function ReportPage() {
             onChange={(e) => setSearch(e.target.value)}
             style={{ width: 220 }}
           />
-          <RangePicker
-            allowClear
-            allowEmpty={[true, true]}
-            format="YYYY-MM-DD"
-            value={dateRange}
-            onChange={(dates) => setDateRange(dates)}
-            presets={[
-              { label: "Today", value: [dayjs().startOf("day"), dayjs().endOf("day")] },
-              {
-                label: "Yesterday",
-                value: [dayjs().subtract(1, "day").startOf("day"), dayjs().subtract(1, "day").endOf("day")],
-              },
-              { label: "Last 7 Days", value: [dayjs().subtract(6, "day").startOf("day"), dayjs().endOf("day")] },
-              { label: "This Month", value: [dayjs().startOf("month"), dayjs().endOf("day")] },
+          <Select
+            value={periodMode}
+            onChange={(value) => {
+              setPeriodMode(value);
+              setDateRange(null);
+            }}
+            style={{ width: 155 }}
+            options={[
+              { value: "all", label: "Whole Orders" },
+              { value: "year", label: "Year to Year" },
+              { value: "month", label: "Month to Month" },
+              { value: "day", label: "Day to Day" },
             ]}
           />
+          {periodMode !== "all" && (
+            <RangePicker
+              allowClear
+              allowEmpty={[true, true]}
+              picker={periodMode === "day" ? "date" : periodMode}
+              format={PERIOD_FORMATS[periodMode]}
+              value={dateRange}
+              onChange={(dates) => setDateRange(dates)}
+              presets={
+                periodMode === "day"
+                  ? [
+                      { label: "Today", value: [dayjs().startOf("day"), dayjs().endOf("day")] },
+                      {
+                        label: "Yesterday",
+                        value: [dayjs().subtract(1, "day").startOf("day"), dayjs().subtract(1, "day").endOf("day")],
+                      },
+                      { label: "Last 7 Days", value: [dayjs().subtract(6, "day").startOf("day"), dayjs().endOf("day")] },
+                      { label: "This Month", value: [dayjs().startOf("month"), dayjs().endOf("day")] },
+                    ]
+                  : undefined
+              }
+            />
+          )}
           <Select
             value={statusFilter}
             onChange={setStatusFilter}
@@ -247,6 +367,14 @@ export default function ReportPage() {
               })),
             ]}
           />
+          <Button
+            type="primary"
+            icon={<FilePdfOutlined />}
+            disabled={loading || filteredOrders.length === 0}
+            onClick={openReportPdfPreview}
+          >
+            Preview / Print PDF
+          </Button>
         </Space>
       </div>
 
@@ -319,6 +447,44 @@ export default function ReportPage() {
         dataSource={filteredOrders}
         pagination={{ pageSize: 10 }}
       />
+
+      <ReceiptPreviewModal
+        open={!!receiptOrder}
+        order={receiptOrder}
+        onClose={() => setReceiptOrder(null)}
+      />
+
+      <Modal
+        title={`PDF Report Preview — ${selectedLabel || "All Orders"}`}
+        open={!!pdfPreview}
+        onCancel={closeReportPdfPreview}
+        width={900}
+        footer={[
+          <Button key="close" onClick={closeReportPdfPreview}>
+            Close
+          </Button>,
+          <Button key="print" icon={<PrinterOutlined />} onClick={handlePrintPdf}>
+            Print PDF
+          </Button>,
+          <Button
+            key="download"
+            type="primary"
+            icon={<DownloadOutlined />}
+            onClick={() => pdfPreview?.doc?.save(pdfPreview.filename)}
+          >
+            Download PDF
+          </Button>,
+        ]}
+      >
+        {pdfPreview?.url && (
+          <iframe
+            ref={pdfIframeRef}
+            src={pdfPreview.url}
+            title="Report PDF Preview"
+            style={{ width: "100%", height: "70vh", border: "1px solid #e5e7eb", borderRadius: 6 }}
+          />
+        )}
+      </Modal>
     </div>
   );
 }

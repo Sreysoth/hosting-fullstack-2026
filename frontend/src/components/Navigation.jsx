@@ -4,11 +4,9 @@ import BrandLogo from "./BrandLogo.jsx";
 import {
   HomeOutlined,
   PlusCircleOutlined,
-  PlusOutlined,
   TableOutlined,
   CoffeeOutlined,
   AppstoreOutlined,
-  CreditCardOutlined,
   BarChartOutlined,
   LogoutOutlined,
   UserOutlined,
@@ -20,34 +18,17 @@ function Navigation({ isCollapsed }) {
 
   const menuItems = [
     { key: "/dashboard", icon: <HomeOutlined />, label: "Dashboard" },
-    {
-      key: "orders-group",
-      icon: <PlusCircleOutlined />,
-      label: "Orders",
-      children: [
-        { key: "/orders-group/order", 
-          icon: <PlusCircleOutlined />, 
-          label: "All Orders" 
-        },
-        {
-          key: "/orders-group/order/create",
-          icon: <PlusOutlined />,
-          label: "Create Order",
-        },
-      ],
-    },
+    { key: "/orders-group/order", icon: <PlusCircleOutlined />, label: "Orders" },
     { key: "/table", icon: <TableOutlined />, label: "Tables" },
     { key: "/menu", icon: <CoffeeOutlined />, label: "Menu" },
     { key: "/category", icon: <AppstoreOutlined />, label: "Categories" },
-    { key: "/payment", icon: <CreditCardOutlined />, label: "Payments" },
     { key: "/report", icon: <BarChartOutlined />, label: "Reports" },
     { key: "/profile", icon: <UserOutlined />, label: "User Profile" },
     { key: "logout", icon: <LogoutOutlined />, label: "Log Out", danger: true },
   ];
 
   const activeKey =
-    location.pathname.startsWith("/orders-group/order/") &&
-    location.pathname !== "/orders-group/order/create"
+    location.pathname.startsWith("/orders-group")
       ? "/orders-group/order"
       : location.pathname;
 
@@ -86,7 +67,6 @@ function Navigation({ isCollapsed }) {
         theme="dark"
         mode="inline"
         selectedKeys={[activeKey]}
-        defaultOpenKeys={["orders-group"]}
         items={menuItems}
         onClick={handleMenuClick}
         style={{ borderRight: 0, background: "transparent" }}
