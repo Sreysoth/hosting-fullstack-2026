@@ -6,12 +6,13 @@ return [
     'allowed_methods' => ['*'],
 
     'allowed_origins' => [
+        'https://sreymom-restuarant.vercel.app',
         'https://hosting-fullstack-2026.vercel.app',
         'https://restuarant-frontend-rho.vercel.app',
         'http://localhost:5173',
     ],
 
-    'allowed_origins_patterns' => ['https://*.vercel.app'],
+    'allowed_origins_patterns' => [],
 
     'allowed_headers' => ['*'],
 
