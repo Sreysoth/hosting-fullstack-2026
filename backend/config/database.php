@@ -96,7 +96,15 @@ return [
             'prefix' => '',
             'prefix_indexes' => true,
             'search_path' => 'public',
-            'sslmode' => env('DB_SSLMODE', 'prefer'),
+            'sslmode' => (function () {
+                $sslmode = env('DB_SSLMODE', 'prefer');
+                $host = (string) env('DB_HOST', '');
+                if (str_contains($host, '.neon.tech')) {
+                    $endpoint = explode('.', $host)[0];
+                    return "{$sslmode};options='endpoint={$endpoint}'";
+                }
+                return $sslmode;
+            })(),
         ],
 
         'sqlsrv' => [
